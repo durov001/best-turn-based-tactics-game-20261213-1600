@@ -2,41 +2,45 @@
 [![rank](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/durov001/best-turn-based-tactics-game-20261213-1600/rank.svg)](https://make.fun/c/best-turn-based-tactics-game-20261213-1600)
 [![reward](https://make.fun/badge/best-turn-based-tactics-game-20261213-1600/durov001/best-turn-based-tactics-game-20261213-1600/reward.svg)](https://make.fun/c/best-turn-based-tactics-game-20261213-1600)
 
-# HIGHWATER LEDGER — you move, then the sea moves: push beasts in, climb before your tile sinks. 18 missions, 9 keeper classes, 14 tide-beast kinds, 36 skills, 8 terrains, 6 bell-bosses
+# SHELLMARK — every turn, the guns mark where you stand: move, dig in, or pay for smoke. 24 missions, 12 soldier classes, 18 enemy kinds, 48 skills, 16 sectors, 8 barrage bosses
 
-**YOU MOVE. THEN THE SEA MOVES.** A turn-based tactics game on a drowning
-lighthouse shore. After every single unit acts, the tide clock ticks: water
-rises, low tiles sink on a readable countdown (`SINKS IN 1`), and anything
-standing in the flood drowns for 3. Every strike is a fork — **BANK THE
-SHORE** (hold dry stone, +2 armor, strike 7, drown 0) or **RIDE THE TIDE**
-(strike from the flood for double, 14, then drown −3). Melee strikes push:
-shove a beast into deep water for +9 and watch the current take it.
+**EVERY TURN, THE GUNS MARK WHERE YOU STAND.** A turn-based tactics game on
+the last ridge. Your squad of five holds 16 named sectors against an enemy
+company — and their artillery is watching. At the end of every turn the
+guns paint a red mark on the tile under each of your soldiers; when your
+next turn ends, shells land on every marked tile for 8 damage. Move off
+the mark, dig cover to halve it, or pay the fork: **COUNTER-BATTERY**
+(180g, silence the guns for 3 turns), **SMOKE SCREEN** (45g, the marks
+fade and shells hit empty mud), or **HOLD POSITION** (free — keep your
+gold, eat 40 damage). Win by holding 12 of 16 sectors at turn 28 or
+clearing the field; lose when the squad is gone.
 
 ## How to play
 
-Open `game/index.html` in desktop Chrome. Click a keeper, click a gold tile
-to move, click a red-named beast in range to strike and push. Space ends
-the round and the beasts take their turn — the sea moves after each of
-them, too. Keys: `M` campaign chart, `C` keeper codex, `L` tide ledger,
-`B` back to battle, `N` next mission.
+Open `game/index.html` in desktop Chrome. Click a soldier, click a gold
+tile to move, click a red-named enemy in range to strike. Space ends the
+turn: the enemy advances and fires, then the shells land on last turn's
+marks and new marks are painted. Keys: `T` counter-battery, `F` smoke
+screen, `L` hold position, `D` dig cover, `M` war ledger, `B` back to
+battle, `1`–`5` select soldier, `R` restart.
 
-1. **MOVE** — gold tiles are this keeper's range.
-2. **STRIKE** — red names are in weapon range.
-3. **PUSH INTO TIDE** — melee shoves one tile; deep water pays +9.
-4. **CLIMB BEFORE IT RISES** — every tile shows its sinking countdown.
+1. **MOVE** — gold tiles are this soldier's range.
+2. **STRIKE** — red names are in weapon range; high ground pays +2.
+3. **DODGE THE MARK** — red rings are where the shells land: −8 each.
+4. **HOLD THE RIDGE** — 12 sectors at turn 28 wins the war.
 
 ## Content (all real, in `game/src/data.js`)
 
-18 missions on a winding campaign chart, 9 keeper classes with distinct
-skills, 14 tide-beast kinds, 36 skills, 8 terrains (dry stone, wet sand,
-shallows, deep water, reef teeth, lamp rock, wreck deck, bell post),
-6 bell-bosses, 63 tiles a map, turn-order ledger, enemy AI that hunts the
-nearest keeper, win/lose states, and a mission ledger that records what
-the sea collected.
+24 missions across 4 fronts, 12 soldier classes with 48 named skills, 18
+enemy kinds (grey riflemen to the Tank Mk IV and Colonel Vex), 10 terrains
+(trench, sandbags, rubble, crater, high ground, road, barbed wire, pine
+wood, mud flat, river ford), 16 named sectors, 8 barrage bosses on a
+28-turn calendar (Dawn Guns to the Final Argument), 200 ledger goals,
+rival companies on the leaderboard, enemy AI that advances into range and
+fires, cover that cuts damage, and win/lose states.
 
 ## Build
 
-`main.ts` (Node 22) builds the deterministic make.fun dossier from `game/`,
-`screenshots/` and `shots.json` via the vendored `vendor/makefun-game.ts`.
-Screenshots are real renders of the game's own code, staged from live
-state with `?shot=1..4`.
+No build step: plain ES modules and one canvas. `main.ts` copies `game/`
+and `screenshots/` to the output directory and writes `dossier.json`.
+Screenshots render from real staged game state via `?shot=1..4`.

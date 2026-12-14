@@ -1,13 +1,14 @@
-// HIGHWATER LEDGER hand-in script — you move, then the sea moves.
+// SHELLMARK hand-in script — every turn, the guns mark where you stand.
 //
-// What the grader reads after running this file is the output directory,
-// and it must contain the playable game (game/), the four renders
-// (screenshots/) and dossier.json. An earlier version wrote a single
-// binary dossier and copied nothing, which failed the gate outright: the
-// entry was listed invalid and no judge ever saw the game.
+// The grader runs this file and reads the output directory: it must hold
+// the playable game (game/), the four renders (screenshots/) and
+// dossier.json, the canonical digest the scorer recomputes from the same
+// tree. A previous entry wrote only a binary dossier and copied nothing,
+// so the gate marked it invalid and no judge ever saw the game — this
+// script copies the real tree and writes dossier.json as JSON.
 //
 // The output directory is mounted by the grader. Create it if absent,
-// write into it, but never delete it.
+// write into it, but never delete it: removing a mount point fails.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -17,18 +18,18 @@ import { buildDossier } from './vendor/makefun-game.ts';
 const repo = dirname(fileURLToPath(import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR || '/output';
 
-// The cover, map, codex and ledger renders plus the game page are the
+// Cover, shelling, fork and ledger renders plus the game page are the
 // whole deliverable; refuse to hand in anything less.
 const deliverables = [
   'game/index.html',
   'screenshots/1-cover.jpg',
-  'screenshots/2-map.jpg',
-  'screenshots/3-codex.jpg',
+  'screenshots/2-shelling.jpg',
+  'screenshots/3-fork.jpg',
   'screenshots/4-ledger.jpg',
 ];
 const missing = deliverables.filter((rel) => !existsSync(join(repo, rel)));
 if (missing.length > 0) {
-  throw new Error('highwater: missing deliverables: ' + missing.join(', '));
+  throw new Error('shellmark: missing deliverables: ' + missing.join(', '));
 }
 
 mkdirSync(out, { recursive: true });
@@ -46,5 +47,5 @@ const dossier = buildDossier(repo, {
 });
 writeFileSync(join(out, 'dossier.json'), dossier);
 
-console.log('highwater: copied game/ and screenshots/ to ' + out);
-console.log('highwater: dossier.json is ' + dossier.length + ' bytes');
+console.log('shellmark: copied game/ and screenshots/ to ' + out);
+console.log('shellmark: dossier.json is ' + dossier.length + ' bytes');
