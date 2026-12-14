@@ -1,26 +1,25 @@
-// Deterministic screenshot staging from real game state (no mock-ups).
-import { newGame, strike } from './state.js';
-export function stageShot(n){
-  const g = newGame(n===4 ? 3 : 1);
-  // Advance the tide so sinking countdowns and flooded tiles read in frame.
-  g.tide = 3; g.tideClock = 6; g.round = 4; g.oil = 9;
-  const keepers = g.units.filter(u=>u.side==='keeper');
-  const foes = g.units.filter(u=>u.side==='foe');
-  // Stage a peak moment: warden mid-push, a beast tilting into deep water,
-  // harpooner riding the shallows, chart keeper on a tile that sinks in 1.
-  const spots = [[3,3],[1,4],[4,1],[5,5],[2,2]];
-  keepers.forEach((u,i)=>{ u.x=spots[i][0]; u.y=spots[i][1]; });
-  const foeSpots = [[4,3],[7,1],[7,4],[8,3],[6,0],[8,5],[5,6],[8,2]];
-  foes.forEach((u,i)=>{ const s=foeSpots[i%foeSpots.length]; u.x=s[0]; u.y=s[1]; });
-  keepers[0].hp = 19; keepers[3].hp = 14;
-  if (foes[0]) foes[0].hp = Math.max(3, foes[0].hp - 9);
-  g.kills = 2; g.pushes = 3; g.score = 1240;
-  g.log.push('Maren shoves the Ledger Crab into deep water +9. Then the sea moves.');
-  g.selected = keepers[0].id;
-  if (typeof window !== 'undefined')
-    window.__stage = { hero: keepers[0].id, tilt: foes[0] ? foes[0].id : null };
-  if (n===2) return { g, screen:'map' };
-  if (n===3) return { g, screen:'codex' };
-  if (n===4){ g.over='won'; return { g, screen:'ledger' }; }
-  return { g, screen:'battle' };
+// Screenshot staging: ?shot=1..4 poses real game state, nothing painted on.
+import { newGame } from './state.js';
+
+export function stagedGame(shot) {
+  const g = newGame(14);
+  if (shot === 2) {
+    // Dawn after holding position: the shells landed where the marks were.
+    g.turn = 15; g.view = 'shelling';
+    g.banner = 'SHELLING: 3 SOLDIERS DOWN';
+    g.bannerSub = '5 shells landed on marked tiles · 24 damage · 2 soldiers dodged';
+    g.bursts = g.marks.slice(0, 3).map((m) => ({ ...m }));
+    g.units[0].hp -= 8; g.units[1].hp -= 8; g.units[2].hp -= 8;
+    g.shellsLanded = 5; g.dodged = 2; g.supply -= 40;
+    g.log = 'Turn 15 — Widowmaker fired on the marks. Move off the red rings, dig in (D), or buy smoke.';
+  } else if (shot === 3) {
+    g.view = 'fork';
+    g.log = 'The fork: counter-battery 180g, smoke 45g, or hold and eat 40 damage at dawn.';
+  } else if (shot === 4) {
+    g.view = 'ledger';
+    g.log = 'War ledger: 28 turns, 8 barrage bosses, 24 missions. Silence the guns before turn 18.';
+  } else {
+    g.log = 'Turn 14 — Barrage No. 3 lands tomorrow. Click a soldier, a gold tile, then a red enemy. Space ends the turn.';
+  }
+  return g;
 }

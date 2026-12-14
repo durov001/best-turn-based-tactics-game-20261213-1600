@@ -1,56 +1,79 @@
-// HIGHWATER LEDGER — input + loop. Keyboard and mouse, no network.
-import { newGame, moveTiles, targets, strike, seaMoves, enemyTurn, unitAt, tileAt, W, H } from './state.js';
-import { drawBattle, drawMap, drawCodex, drawLedger, iso, VW, VH } from './render.js';
-import { stageShot } from './shots.js';
+// SHELLMARK entry point: canvas, mouse, keys.
+import { newGame, selected, unitAt, tryMove, tryAttack, digCover, fork, endTurn, COLS, ROWS } from './state.js';
+import { render, tileCentre, W, H } from './render.js';
+import { stagedGame } from './shots.js';
 
 const canvas = document.getElementById('game');
-canvas.width = VW; canvas.height = VH;
 const ctx = canvas.getContext('2d');
-let g = newGame(1);
-let screen = 'battle';
 const params = new URLSearchParams(location.search);
-if (params.get('shot')){ const s = stageShot(Number(params.get('shot'))); g = s.g; screen = s.screen; }
-g.selected = g.units.find(u=>u.side==='keeper').id;
+const shot = Number(params.get('shot') || 0);
+let g = shot >= 1 && shot <= 4 ? stagedGame(shot) : newGame(14);
+if (!shot) {
+  g.log = 'Turn 14 — the guns have marked your squad. Move off the red rings, then strike. Space ends the turn.';
+}
 
-function draw(){
-  if (screen==='battle') drawBattle(ctx,g,window.__stage||{});
-  else if (screen==='map') drawMap(ctx,g);
-  else if (screen==='codex') drawCodex(ctx,g);
-  else drawLedger(ctx,g);
-}
-function pickTile(mx,my){
-  let best=null,bd=1e9;
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-    const p=iso(x,y), d=(p.x-mx)**2+((p.y-tileAt(g,x,y).height*7)-my)**2;
-    if(d<bd){bd=d;best={x,y};}
+function draw() { render(ctx, g); }
+draw();
+
+function tileAt(px, py) {
+  let best = null, bestD = 1e9;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const { cx, cy } = tileCentre(x, y);
+      const d = ((px - cx) / 52) ** 2 + ((py - cy) / 26) ** 2;
+      if (d < bestD) { bestD = d; best = { x, y }; }
+    }
   }
-  return bd<4200?best:null;
+  return bestD <= 1.6 ? best : null;
 }
-canvas.addEventListener('click',e=>{
-  if (screen!=='battle'||g.over) return;
-  const r=canvas.getBoundingClientRect();
-  const mx=(e.clientX-r.left)*VW/r.width, my=(e.clientY-r.top)*VH/r.height;
-  const t=pickTile(mx,my); if(!t) return;
-  const clicked=unitAt(g,t.x,t.y);
-  const sel=g.units.find(u=>u.id===g.selected);
-  if (clicked && clicked.side==='keeper'){ g.selected=clicked.id; draw(); return; }
-  if (!sel || sel.acted) return;
-  if (clicked && clicked.side==='foe' && targets(g,sel).includes(clicked)){
-    strike(g,sel,clicked); sel.acted=true; seaMoves(g); draw(); return;
+
+canvas.addEventListener('click', (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const px = (ev.clientX - rect.left) * (W / rect.width);
+  const py = (ev.clientY - rect.top) * (H / rect.height);
+  const hit = (g._hits || []).find((h) =>
+    px >= h.x && px <= h.x + h.w && py >= h.y && py <= h.y + h.h);
+  if (hit) { act(hit.action); return; }
+  if (g.view !== 'battle' && g.view !== 'shelling') return;
+  const t = tileAt(px, py);
+  if (!t) return;
+  const u = unitAt(g, t.x, t.y);
+  const sel = selected(g);
+  if (u && u.side === 'you') {
+    g.selectedId = u.id;
+    g.log = `${u.name} — move ${u.cls.move}, strike ${u.cls.strike}, range ${u.cls.range}. Gold tiles are in reach.`;
+  } else if (u && u.side === 'foe' && sel) {
+    if (!tryAttack(g, sel, u)) {
+      g.log = `${u.name} is out of ${sel.name}'s range (${sel.cls.range}). Move closer first.`;
+    }
+  } else if (sel) {
+    if (!tryMove(g, sel, t.x, t.y)) {
+      g.log = sel.moved ? `${sel.name} has already moved this turn.`
+        : 'That tile is out of reach, blocked, or wired.';
+    }
   }
-  const mv=moveTiles(g,sel).find(m=>m.x===t.x&&m.y===t.y);
-  if (mv){ sel.x=t.x; sel.y=t.y; g.log.push(`${sel.name} climbs to ${t.x},${t.y}. Then the sea moves.`); seaMoves(g); draw(); }
-});
-addEventListener('keydown',e=>{
-  if (e.code==='Space'){ e.preventDefault();
-    if(screen==='battle'&&!g.over){ enemyTurn(g);
-      const next=g.units.find(u=>u.side==='keeper'&&u.hp>0); if(next)g.selected=next.id; } }
-  else if (e.key==='m') screen='map';
-  else if (e.key==='c') screen='codex';
-  else if (e.key==='l') screen='ledger';
-  else if (e.key==='b') screen='battle';
-  else if (e.key==='n'){ g=newGame(Math.min(18,g.mission.n+1)); screen='battle';
-    g.selected=g.units.find(u=>u.side==='keeper').id; }
   draw();
 });
-draw();
+
+function act(action) {
+  if (action === 'end') { endTurn(g); g.view = 'battle'; g.bursts = null; }
+  else if (action === 'ledger') g.view = g.view === 'ledger' ? 'battle' : 'ledger';
+  else if (action.startsWith('fork:')) { fork(g, action.slice(5)); g.view = 'battle'; }
+  draw();
+}
+
+window.addEventListener('keydown', (ev) => {
+  const k = ev.key.toLowerCase();
+  if (k === ' ') { ev.preventDefault(); act('end'); }
+  else if (k === 't') act('fork:counter');
+  else if (k === 'f') act('fork:smoke');
+  else if (k === 'l') act('fork:hold');
+  else if (k === 'm' || k === 'c') act('ledger');
+  else if (k === 'b') { g.view = 'battle'; draw(); }
+  else if (k === 'd') { digCover(g, selected(g)); draw(); }
+  else if (k === 'r') { g = newGame(14); g.log = 'Turn 14 — the guns have marked your squad again.'; draw(); }
+  else if (['1', '2', '3', '4', '5'].includes(k)) {
+    const u = g.units[Number(k) - 1];
+    if (u && u.hp > 0) { g.selectedId = u.id; draw(); }
+  }
+});

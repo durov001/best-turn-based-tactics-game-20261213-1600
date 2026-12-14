@@ -1,129 +1,230 @@
-// HIGHWATER LEDGER — deterministic tactics state.
-// Twist: YOU MOVE. THEN THE SEA MOVES. After every unit acts, the tide
-// clock ticks one step; tiles sink on a readable countdown, flooded units
-// drown for 3, and a strike from the shallows pays double (RIDE THE TIDE)
-// while holding dry stone pays +2 armor (BANK THE SHORE).
-import { CLASSES, FOES, MISSIONS, TERRAINS, KEEPER_NAMES } from './data.js';
+// SHELLMARK battle state and rules.
+//
+// The twist, mechanically: at the end of every enemy phase the guns paint
+// a red mark on the tile under each of your soldiers. When your next turn
+// ends, shells land on every marked tile for SHELL_DAMAGE. Move off the
+// mark, dig cover to halve it, buy smoke to erase the marks, pay for a
+// counter-battery to silence the guns — or hold position and eat it.
 
-export function rng(seed){ let s = seed >>> 0; return ()=>{ s = (s*1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
-export const W = 9, H = 7;
-const key = (x,y)=> x + ',' + y;
+import { CLASSES, ENEMIES, TERRAINS, SECTORS, BARRAGES, FORK } from './data.js';
 
-export function newGame(missionN = 1, seed = 20261214){
-  const mission = MISSIONS[missionN - 1];
-  const rand = rng(seed + missionN * 977);
-  const tiles = [];
-  for (let y=0;y<H;y++) for (let x=0;x<W;x++){
-    const shore = Math.abs(x - (W-1)/2) + Math.abs(y - (H-1)/2);
-    let t = shore < 2.2 ? 'stone' : shore < 3.4 ? 'sand' : shore < 4.6 ? 'shallow' : 'deep';
-    const roll = rand();
-    if (t==='sand' && roll < .18) t = 'reef';
-    if (t==='stone' && roll < .12) t = 'wreck';
-    tiles.push({ x, y, terrain:t, height: TERRAINS.find(k=>k.id===t).height });
-  }
-  const at = (x,y)=> tiles[y*W+x];
-  at(4,3).terrain='lamp'; at(4,3).height=3;
-  at(2,1).terrain='bell'; at(2,1).height=3;
-  at(6,5).terrain='bell'; at(6,5).height=3;
-  const units = [];
-  const squad = [0,1,3,4,8];
-  squad.forEach((ci,i)=>{
-    const c = CLASSES[ci];
-    units.push({ id:'k'+i, side:'keeper', cls:c.id, name:KEEPER_NAMES[i], kind:c.name,
-      x:1+(i%3), y:2+Math.floor(i/3)*2, hp:c.hp, maxHp:c.hp, move:c.move, range:c.range,
-      dmg:c.dmg, armor:c.armor, hue:c.hue, acted:false, skill:c.skill });
-  });
-  for (let i=0;i<mission.foes;i++){
-    const f = FOES[Math.floor(rand()*FOES.length)];
-    units.push({ id:'f'+i, side:'foe', cls:f.id, name:f.name, kind:f.name,
-      x:5+Math.floor(rand()*4), y:Math.floor(rand()*H), hp:f.hp, maxHp:f.hp, move:f.move,
-      range:f.range, dmg:f.dmg, armor:0, hue:f.hue, acted:false, skill:'Bite' });
-  }
-  return { mission, seed, tiles, units, tide: mission.tideStart, tideClock:0,
-    round:1, turn:'keeper', selected:null, log:[], over:null, oil:12, score:0, kills:0, pushes:0 };
+export const COLS = 8, ROWS = 8;
+export const SHELL_DAMAGE = 8;
+export const LAST_TURN = 28;
+
+const idx = (x, y) => y * COLS + x;
+export const inGrid = (x, y) => x >= 0 && y >= 0 && x < COLS && y < ROWS;
+export const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+
+function makeBoard() {
+  // Hand-laid sector: trenches low-left, high ground and wire mid-field,
+  // rubble village top-right. Terrain index into TERRAINS.
+  const rows = [
+    [7, 7, 9, 9, 2, 2, 5, 2],
+    [7, 4, 9, 5, 5, 2, 6, 1],
+    [8, 4, 4, 6, 3, 5, 1, 0],
+    [8, 3, 6, 4, 4, 6, 0, 0],
+    [0, 0, 5, 3, 8, 4, 6, 3],
+    [0, 1, 5, 8, 8, 3, 4, 7],
+    [1, 0, 0, 5, 3, 8, 7, 7],
+    [1, 1, 0, 5, 5, 8, 8, 3],
+  ];
+  return rows.flat();
 }
-export const tileAt = (g,x,y)=> (x<0||y<0||x>=W||y>=H) ? null : g.tiles[y*W+x];
-export const unitAt = (g,x,y)=> g.units.find(u=>u.hp>0 && u.x===x && u.y===y) || null;
-// Tide step 0..7; a tile is flooded when tide >= height+2, deep when tide >= height+4.
-export const floodLevel = (g,t)=> Math.max(0, g.tide - t.height - 1); // 0 dry,1 shallow,2+ deep
-export const sinksIn = (g,t)=> Math.max(0, t.height + 2 - g.tide);     // activations until flooded
-export function moveTiles(g,u){
-  const seen = new Map([[key(u.x,u.y),0]]); const q=[[u.x,u.y,0]]; const out=[];
-  while(q.length){ const [x,y,c]=q.shift();
-    for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      const nx=x+dx, ny=y+dy, t=tileAt(g,nx,ny); if(!t) continue;
-      const cost = c + (t.terrain==='reef' ? 2 : 1);
-      if (cost>u.move || seen.has(key(nx,ny)) || unitAt(g,nx,ny)) continue;
-      seen.set(key(nx,ny),cost); q.push([nx,ny,cost]); out.push({x:nx,y:ny,cost});
-    } }
-  return out;
+export const terrainAt = (g, x, y) => TERRAINS[g.board[idx(x, y)]];
+
+let nextId = 1;
+function soldier(classIdx, x, y, name) {
+  const c = CLASSES[classIdx];
+  return { id: nextId++, side: 'you', cls: c, name: name || c.name,
+    x, y, hp: c.hp, maxHp: c.hp, moved: false, acted: false, dug: false };
 }
-export function targets(g,u){
-  return g.units.filter(v=>v.hp>0 && v.side!==u.side &&
-    Math.abs(v.x-u.x)+Math.abs(v.y-u.y) <= u.range);
+function foe(enemyIdx, x, y) {
+  const e = ENEMIES[enemyIdx];
+  return { id: nextId++, side: 'foe', cls: e, name: e.name,
+    x, y, hp: e.hp, maxHp: e.hp, moved: false, acted: false, dug: false };
 }
-function hurt(g,u,amount,why){
-  const dealt = Math.max(0, amount);
-  u.hp -= dealt;
-  g.log.push(`${u.name} takes ${dealt} (${why})${u.hp<=0?' — down!':''}`);
-  if (u.hp<=0 && u.side==='foe'){ g.kills++; g.score += 100; }
-  return dealt;
+
+export function newGame(turn = 14) {
+  nextId = 1;
+  const g = {
+    turn, gold: 1240, supply: 342, sectorsHeld: 12,
+    board: makeBoard(),
+    units: [
+      soldier(0, 3, 4, 'Captain Vane'), soldier(1, 1, 6, 'Rifleman Odo'),
+      soldier(2, 4, 6, 'Grenadier Bric'), soldier(5, 6, 4, 'Scout Wren'),
+      soldier(4, 2, 7, 'Medic Hallow'),
+    ],
+    foes: [
+      foe(1, 5, 1), foe(0, 3, 1), foe(3, 6, 2), foe(7, 0, 4), foe(9, 6, 3),
+    ],
+    marks: [], selectedId: null, view: 'battle', banner: null,
+    silenced: 0, smoke: false, over: null, shellsLanded: 0, dodged: 0,
+    log: '',
+  };
+  g.selectedId = g.units[0].id;
+  paintMarks(g);
+  return g;
 }
-export function strike(g,u,v){
-  const t = tileAt(g,u.x,u.y);
-  const riding = floodLevel(g,t) >= 1;
-  const raw = riding ? u.dmg*2 : u.dmg;
-  const dealt = hurt(g, v, raw - (v.armor||0), riding ? 'RIDE THE TIDE ×2' : 'strike');
-  g.score += dealt * 10;
-  // Push: melee strikes shove the target one tile away from the attacker.
-  if (u.range===1 && v.hp>0){
-    const dx = Math.sign(v.x-u.x), dy = Math.sign(v.y-u.y);
-    const nx=v.x+dx, ny=v.y+dy, nt=tileAt(g,nx,ny);
-    if (nt && !unitAt(g,nx,ny)){
-      v.x=nx; v.y=ny; g.pushes++;
-      if (floodLevel(g,nt)>=2){ hurt(g,v,9,'pushed into deep water +9'); g.score+=90; }
-      else g.log.push(`${v.name} is pushed ${dx?'east/west':'north/south'}`);
+
+export const unitAt = (g, x, y) =>
+  [...g.units, ...g.foes].find((u) => u.hp > 0 && u.x === x && u.y === y);
+export const selected = (g) => g.units.find((u) => u.id === g.selectedId) || null;
+export const barrageAt = (turn) => BARRAGES.find((b) => b.turn === turn) || null;
+export const nextBarrage = (turn) => BARRAGES.find((b) => b.turn >= turn) || null;
+
+// The guns mark where your soldiers stand. Silenced guns paint nothing.
+export function paintMarks(g) {
+  g.marks = g.silenced > 0 ? [] :
+    g.units.filter((u) => u.hp > 0).map((u) => ({ x: u.x, y: u.y }));
+}
+
+export function reachable(g, u) {
+  const seen = new Map([[idx(u.x, u.y), 0]]);
+  const queue = [[u.x, u.y, 0]];
+  while (queue.length) {
+    const [x, y, d] = queue.shift();
+    if (d >= u.cls.move) continue;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (!inGrid(nx, ny) || seen.has(idx(nx, ny))) continue;
+      if (unitAt(g, nx, ny)) continue;
+      if (terrainAt(g, nx, ny).name === 'Barbed Wire') continue;
+      seen.set(idx(nx, ny), d + 1);
+      queue.push([nx, ny, d + 1]);
     }
   }
-  return dealt;
+  seen.delete(idx(u.x, u.y));
+  return [...seen.keys()].map((i) => ({ x: i % COLS, y: (i / COLS) | 0 }));
 }
-// THE SEA MOVES: called after every single unit activation.
-export function seaMoves(g){
-  g.tideClock++;
-  if (g.tideClock % 2 === 0) g.tide = Math.min(7, g.tide + 1);
-  for (const u of g.units){
-    if (u.hp<=0) continue;
-    const lvl = floodLevel(g, tileAt(g,u.x,u.y));
-    if (lvl>=1 && u.cls!=='diver') hurt(g,u,3,'drowning −3');
-    if (lvl>=2 && u.cls!=='diver') hurt(g,u,3,'deep water −3');
+
+export function tryMove(g, u, x, y) {
+  if (u.moved || g.over) return false;
+  if (!reachable(g, u).some((t) => t.x === x && t.y === y)) return false;
+  u.x = x; u.y = y; u.moved = true; u.dug = false;
+  g.log = `${u.name} advances to ${terrainAt(g, x, y).name.toLowerCase()} — off the mark.`;
+  return true;
+}
+
+export function tryAttack(g, u, target) {
+  if (u.acted || g.over || target.hp <= 0) return false;
+  if (dist(u, target) > u.cls.range) return false;
+  let dmg = u.cls.strike;
+  if (terrainAt(g, u.x, u.y).name === 'High Ground') dmg += 2;
+  target.hp -= dmg; u.acted = true;
+  if (target.hp <= 0) {
+    g.gold += target.cls.bounty || 0;
+    g.log = `${u.name} drops the ${target.name} (+${target.cls.bounty}g bounty).`;
+  } else {
+    g.log = `${u.name} hits ${target.name} for ${dmg} — ${target.hp} HP left.`;
   }
   checkEnd(g);
+  return true;
 }
-export function checkEnd(g){
-  const foes = g.units.filter(u=>u.side==='foe' && u.hp>0).length;
-  const keeps = g.units.filter(u=>u.side==='keeper' && u.hp>0).length;
-  if (foes===0) g.over='won'; else if (keeps===0) g.over='lost';
+
+export function digCover(g, u) {
+  if (!u || u.acted || g.over) return false;
+  u.dug = true; u.acted = true;
+  g.log = `${u.name} digs in — shell damage halved on this tile.`;
+  return true;
 }
-export function enemyTurn(g){
-  for (const u of g.units.filter(u=>u.side==='foe' && u.hp>0)){
-    const prey = g.units.filter(v=>v.side==='keeper' && v.hp>0)
-      .sort((a,b)=>(Math.abs(a.x-u.x)+Math.abs(a.y-u.y))-(Math.abs(b.x-u.x)+Math.abs(b.y-u.y)))[0];
-    if (!prey) break;
-    let steps = u.move;
-    while (steps-- > 0 && Math.abs(prey.x-u.x)+Math.abs(prey.y-u.y) > u.range){
-      const opts = moveTiles(g,{...u,move:1}).sort((a,b)=>
-        (Math.abs(prey.x-a.x)+Math.abs(prey.y-a.y))-(Math.abs(prey.x-b.x)+Math.abs(prey.y-b.y)));
-      if (!opts.length) break;
-      u.x=opts[0].x; u.y=opts[0].y;
-    }
-    if (Math.abs(prey.x-u.x)+Math.abs(prey.y-u.y) <= u.range){
-      const dry = floodLevel(g,tileAt(g,prey.x,prey.y))===0;
-      hurt(g, prey, u.dmg - (prey.armor + (dry?2:0)), dry?'BANK THE SHORE +2 armor':'beast strike');
-    }
-    seaMoves(g);
-    if (g.over) return;
+
+// The fork. Returns a message; charges gold only when the order is legal.
+export function fork(g, which) {
+  if (g.over) return 'The battle is decided.';
+  const f = FORK[which];
+  if (g.gold < f.price) return `Not enough gold: ${f.name} costs ${f.price}g.`;
+  g.gold -= f.price;
+  if (which === 'counter') {
+    g.silenced = 3; g.marks = [];
+    g.log = `Counter-battery! Our guns silence theirs for 3 turns (−180g).`;
+  } else if (which === 'smoke') {
+    g.smoke = true;
+    g.log = `Smoke screen up (−45g) — the marks fade, shells will hit mud.`;
+  } else {
+    g.log = 'Hold position. Gold kept, marks kept — shells land at turn\'s end.';
   }
-  g.round++;
-  g.units.forEach(u=>u.acted=false);
-  g.oil = Math.max(0, g.oil-1);
+  return g.log;
+}
+
+function enemyPhase(g) {
+  for (const f of g.foes) {
+    if (f.hp <= 0) continue;
+    const targets = g.units.filter((u) => u.hp > 0)
+      .sort((a, b) => dist(f, a) - dist(f, b));
+    if (!targets.length) break;
+    let t = targets[0];
+    // Advance until in range, stepping around occupied tiles and wire.
+    let steps = f.cls.move;
+    while (steps-- > 0 && dist(f, t) > f.cls.range) {
+      const options = [[1, 0], [-1, 0], [0, 1], [0, -1]]
+        .map(([dx, dy]) => ({ x: f.x + dx, y: f.y + dy }))
+        .filter((p) => inGrid(p.x, p.y) && !unitAt(g, p.x, p.y) &&
+          terrainAt(g, p.x, p.y).name !== 'Barbed Wire')
+        .sort((a, b) => dist(a, t) - dist(b, t));
+      if (!options.length || dist(options[0], t) >= dist(f, t)) break;
+      f.x = options[0].x; f.y = options[0].y;
+    }
+    t = g.units.filter((u) => u.hp > 0).sort((a, b) => dist(f, a) - dist(f, b))[0];
+    if (t && dist(f, t) <= f.cls.range) {
+      let dmg = f.cls.strike;
+      const cover = terrainAt(g, t.x, t.y).note.match(/cover -(\d)/);
+      if (cover) dmg = Math.max(1, dmg - Number(cover[1]));
+      if (t.dug) dmg = Math.max(1, Math.ceil(dmg / 2));
+      t.hp -= dmg;
+      g.log = `${f.name} fires on ${t.name} for ${dmg}.`;
+    }
+  }
+}
+
+// Shells land on last turn's marks. Returns how many soldiers were hit.
+export function shelling(g) {
+  if (g.smoke || g.silenced > 0) { g.smoke = false; return 0; }
+  let hit = 0;
+  for (const m of g.marks) {
+    g.shellsLanded++;
+    const u = g.units.find((s) => s.hp > 0 && s.x === m.x && s.y === m.y);
+    if (u) {
+      let dmg = SHELL_DAMAGE;
+      const cover = terrainAt(g, u.x, u.y).note.match(/cover -(\d)/);
+      if (cover) dmg = Math.max(1, dmg - Number(cover[1]));
+      if (u.dug) dmg = Math.max(1, Math.ceil(dmg / 2));
+      u.hp -= dmg; hit++;
+    } else {
+      g.dodged++;
+    }
+  }
+  return hit;
+}
+
+function checkEnd(g) {
+  if (g.foes.every((f) => f.hp <= 0)) {
+    g.over = 'win';
+    g.log = `Sector cleared on turn ${g.turn} — ${SECTORS[g.sectorsHeld]} is ours.`;
+  } else if (g.units.every((u) => u.hp <= 0)) {
+    g.over = 'lose';
+    g.log = 'The squad is gone. The guns keep the ridge.';
+  } else if (g.turn > LAST_TURN) {
+    g.over = g.sectorsHeld >= 12 ? 'win' : 'lose';
+    g.log = g.over === 'win'
+      ? `Turn ${LAST_TURN} survived — ${g.sectorsHeld}/16 sectors held. The line holds.`
+      : 'Turn 28: too little ground left to call it a victory.';
+  }
+}
+
+export function endTurn(g) {
+  if (g.over) return g;
+  enemyPhase(g);
+  const hit = shelling(g);
+  if (hit > 0) g.log = `Shelling: ${hit} soldier${hit > 1 ? 's' : ''} caught on marked tiles.`;
+  if (g.silenced > 0) g.silenced--;
+  g.turn++;
+  for (const u of g.units) { u.moved = false; u.acted = false; }
+  const alive = g.units.filter((u) => u.hp > 0);
+  if (alive.length && !alive.some((u) => u.id === g.selectedId)) {
+    g.selectedId = alive[0].id;
+  }
+  paintMarks(g);
+  checkEnd(g);
+  return g;
 }
